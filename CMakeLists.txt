@@ -1,0 +1,72 @@
+# SPDX-FileCopyrightText: 2026 PALIMPSEST contributors
+# SPDX-FileCopyrightText: 2026 FRACTURE contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
+cmake_minimum_required(VERSION 3.22)
+project(FRACTURE VERSION 0.1.0 LANGUAGES C CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+option(BUILD_PLUGIN "Build JUCE effect and host checks" ON)
+add_library(fracture_engine STATIC Source/Engine.cpp)
+target_include_directories(fracture_engine PUBLIC Source)
+if(MSVC)
+  target_compile_options(fracture_engine PRIVATE /W4)
+else()
+  target_compile_options(fracture_engine PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+include(CTest)
+add_executable(fracture_tests Tests/DspTests.cpp)
+target_link_libraries(fracture_tests PRIVATE fracture_engine)
+add_test(NAME DSP COMMAND fracture_tests)
+add_executable(render Tests/Render.cpp)
+target_link_libraries(render PRIVATE fracture_engine)
+if(BUILD_PLUGIN)
+  set(FR_JUCE_DIR "" CACHE PATH "Optional local JUCE source directory")
+  if(FR_JUCE_DIR)
+    add_subdirectory("${FR_JUCE_DIR}" third_party/JUCE EXCLUDE_FROM_ALL)
+  else()
+    include(FetchContent)
+    if(POLICY CMP0135)
+      cmake_policy(SET CMP0135 NEW)
+    endif()
+    # JUCE 8.0.18-security
+    FetchContent_Declare(JUCE
+      URL https://codeload.github.com/juce-framework/JUCE/tar.gz/e929d107f59a7d14d826236bbe66fcc4ee46fdc8
+      URL_HASH SHA256=80de37d536220c7aefa9fc511d4a506dcf2bafc621ee7c0d7410ddd3ac7998db)
+    FetchContent_MakeAvailable(JUCE)
+  endif()
+  set(formats VST3)
+  if(APPLE)
+    list(APPEND formats AU)
+  endif()
+  set(auto_manifest TRUE)
+  if(CMAKE_CROSSCOMPILING)
+    set(auto_manifest FALSE)
+  endif()
+  juce_add_plugin(FRACTURE
+    COMPANY_NAME MANNIGFALTER BUNDLE_ID de.mannigfalter.fracture
+    PLUGIN_MANUFACTURER_CODE Mnft PLUGIN_CODE Frct
+    FORMATS ${formats} PRODUCT_NAME FRACTURE
+    VST3_AUTO_MANIFEST ${auto_manifest}
+    VST3_CATEGORIES Fx Distortion
+    COPY_PLUGIN_AFTER_BUILD FALSE)
+  target_sources(FRACTURE PRIVATE Source/Plugin.cpp Source/Editor.cpp)
+  target_compile_definitions(FRACTURE PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
+  target_link_libraries(FRACTURE PRIVATE fracture_engine juce::juce_audio_processors)
+  juce_add_console_app(host_check PRODUCT_NAME HostCheck)
+  target_sources(host_check PRIVATE Tests/Host.cpp Source/Plugin.cpp Source/Editor.cpp)
+  target_compile_definitions(host_check PRIVATE JUCE_PLUGINHOST_VST3=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+  target_link_libraries(host_check PRIVATE fracture_engine juce::juce_audio_processors)
+  if(APPLE)
+    target_compile_definitions(host_check PRIVATE JUCE_PLUGINHOST_AU=1)
+    target_link_libraries(host_check PRIVATE "-framework CoreAudioKit")
+  endif()
+  file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/Docs")
+  add_test(NAME EditorState COMMAND host_check --preview)
+endif()
+add_executable(polarity Tests/Polarity.cpp)
+target_link_libraries(polarity PRIVATE fracture_engine)
+add_test(NAME Polarity COMMAND polarity)
+add_executable(articulation Tests/Articulation.cpp)
+target_link_libraries(articulation PRIVATE fracture_engine)
+add_test(NAME Articulation COMMAND articulation)

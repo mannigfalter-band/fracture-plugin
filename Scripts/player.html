@@ -1,0 +1,150 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: 2026 PALIMPSEST contributors -->
+<!-- SPDX-FileCopyrightText: 2026 FRACTURE contributors -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+
+<html lang="de">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FRACTURE · __TITLE__</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--paper:#efe7d6;--sage:#8ebeb1;--gold:#e5a56e;--rule:#434c46}
+body{margin:0;background:#141917;color:var(--paper);font:16px/1.5 system-ui,sans-serif;min-height:100vh;display:grid;place-items:center}
+main{width:min(870px,94vw);padding:clamp(16px,4vw,48px);background:#202623;border:1px solid var(--rule);border-radius:16px}
+header,.row{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+small,footer{font-size:11px;letter-spacing:.13em;text-transform:uppercase;color:var(--sage)}
+h1{font:700 clamp(24px,6.6vw,50px)/1.2 system-ui,sans-serif;letter-spacing:.12em;margin:8px 0 30px}
+button{color:inherit;background:transparent;border:1px solid var(--rule);border-radius:8px;font:inherit;padding:10px 16px;cursor:pointer}
+button:hover,button:focus-visible{border-color:var(--gold)}
+nav{display:grid;grid-template-columns:repeat(__N__,1fr);gap:8px}
+nav button{text-align:left;padding:clamp(7px,2vw,17px);font-size:clamp(13px,3vw,17px)}
+nav span{display:block;color:var(--sage);font-size:12px;letter-spacing:.14em;margin-bottom:12px}
+button[aria-pressed=true]{background:var(--sage);color:#141917;border-color:transparent}
+button[aria-pressed=true] span{color:inherit}
+#toggle{background:var(--gold);color:#171c1b;border:0;min-width:122px}
+#toggle:disabled{opacity:.55}
+#position{color:var(--gold);font-variant-numeric:tabular-nums}
+input{display:block;cursor:pointer;width:100%;margin:12px 0 22px;accent-color:var(--gold)}
+canvas{width:100%;height:124px;display:block;margin:25px 0 0;background:#171c1b;border-radius:6px;cursor:pointer}
+.row div{display:flex;gap:8px}
+p{color:#c6cabc;font-size:14px;margin:26px 0}
+footer{border-top:1px solid var(--rule);padding-top:16px;letter-spacing:.07em}
+.links{margin-top:24px;display:flex;flex-wrap:wrap;gap:24px}
+a{color:var(--gold);text-decoration:none}a:hover{text-decoration:underline}
+@media(max-width:680px){nav{grid-template-columns:repeat(2,1fr)}}
+</style>
+<main>
+<header><small>Mannigfalter &nbsp; / &nbsp; __TITLE__</small><small>Hörvergleich &nbsp; __TAG__</small></header>
+<h1>FRACTURE</h1>
+<nav aria-label="Klang auswählen">
+__BUTTONS__
+</nav>
+<canvas width="1500" height="248" aria-label="Wellenform der gewählten Variante"></canvas>
+<input type="range" min="0" max="__TIME__" step=".01" value="0" aria-label="Wiedergabeposition">
+<div class="row"><div><button id="toggle" disabled>Einlesen …</button><button id="start">Anfang</button></div><output id="position">0,0 / __TIME__ s</output></div>
+<p id="hint">Mit 1 bis __N__ an derselben Stelle wechseln. Die Leertaste startet und pausiert. __HINT__</p>
+<footer>Gleicher Take &nbsp; · &nbsp; 44,1 kHz &nbsp; · &nbsp; 24 Bit &nbsp; · &nbsp; Stereo</footer>
+<div class="links">__LINKS__</div>
+</main>
+<script>
+const wavs=__AUDIO__;
+const $=s=>document.querySelector(s), buttons=[...document.querySelectorAll('nav button')];
+const play=$('#toggle'), seek=$('input'), canvas=$('canvas'), ctx=canvas.getContext('2d');
+const audio=new AudioContext({sampleRate:44100}), volume=wavs.map(()=>audio.createGain());
+const duration=__TIME__;
+let music,peaks=[],current=0,running=false,offset=0,origin=0,nodes=[],pending=false;
+const time=()=>running?Math.max(0,Math.min(duration,audio.currentTime-origin)):offset;
+function draw(t){
+ const n=300;
+ ctx.clearRect(0,0,1500,248);
+ if(!peaks.length)return;
+ for(let i=0;i<n;i++){
+   ctx.fillStyle=i/n<t/duration?'#e5a56e':'#819b89';
+   let h=peaks[current][i];
+   ctx.fillRect(i*5,124-h,3,2*h);
+ }
+ ctx.fillStyle='#efe7d6';ctx.fillRect(t/duration*1497,0,3,248);
+}
+function display(){
+ const t=time();
+ seek.value=String(t);
+ $('#position').value=t.toFixed(1).replace('.',',')+' / __TIME__ s';
+ draw(t);
+ play.textContent=running?'Pause':'Abspielen';
+}
+function select(i){
+ if(!music)return;
+ current=i;
+ const now=audio.currentTime;
+ buttons.forEach((b,j)=>{
+   b.setAttribute('aria-pressed',String(i===j));
+   const g=volume[j].gain;
+   g.cancelScheduledValues(now);
+   g.setValueAtTime(g.value,now);
+   g.linearRampToValueAtTime(i===j?1:0,now+.025);
+ });
+ draw(time());
+}
+function stop(){
+ offset=time();running=false;
+ nodes.forEach(source=>{source.stop();source.disconnect()});nodes=[];
+ display();
+}
+function begin(){
+ if(offset>=duration)offset=0;
+ const at=audio.currentTime+.015;
+ origin=at-offset;
+ nodes=music.map((buffer,i)=>{
+   const source=audio.createBufferSource();
+   source.buffer=buffer;source.connect(volume[i]);source.start(at,offset);return source;
+ });
+ running=true;display();
+}
+function frame(){
+ if(!running)return;
+ if(time()>=duration){stop();offset=0;display();return}
+ display();requestAnimationFrame(frame);
+}
+async function toggle(){
+ if(!music||pending)return;
+ if(running){stop();return}
+ pending=true;
+ try{await audio.resume();begin();requestAnimationFrame(frame)}finally{pending=false}
+}
+function move(t){
+ const resume=running;
+ if(resume)stop();
+ offset=Math.min(duration,Math.max(0,t));
+ if(resume && offset<duration)begin();
+ display();
+}
+buttons.forEach((b,i)=>{b.onclick=()=>select(i);volume[i].connect(audio.destination);volume[i].gain.value=i===0?1:0});
+play.onclick=toggle;
+$('#start').onclick=()=>move(0);
+seek.oninput=()=>move(+seek.value);
+canvas.onclick=e=>move(e.offsetX/canvas.clientWidth*duration);
+document.addEventListener('keydown',e=>{
+ if(e.altKey||e.ctrlKey||e.metaKey||e.repeat)return;
+ if(e.code==='Space'){e.preventDefault();toggle()}
+ if(+e.key>=1&&+e.key<=buttons.length)select(+e.key-1);
+});
+Promise.all(wavs.map(s=>{
+ const bin=atob(s), bytes=new Uint8Array(bin.length);
+ for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+ return audio.decodeAudioData(bytes.buffer);
+})).then(buffers=>{
+ music=buffers;
+ peaks=buffers.map(b=>{
+   const l=b.getChannelData(0),r=b.getChannelData(1);
+   return Array.from({length:300},(_,j)=>{
+     let v=0;
+     for(let k=Math.floor(j*b.length/300);k<Math.floor((j+1)*b.length/300);k++)
+       v=Math.max(v,Math.abs(l[k]),Math.abs(r[k]));
+     return 1+Math.min(116,174*Math.sqrt(v));
+   });
+ });
+ play.disabled=false;display();
+}).catch(()=>{$('#hint').textContent='Der Browser konnte die WAVs nicht lesen. Bitte die Datei in Chrome oder Safari öffnen.'});
+</script>
+</html>
